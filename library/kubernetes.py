@@ -5,6 +5,7 @@ import ssl
 from kubernetes import client, config
 from kubernetes.client.rest import ApiException
 from urllib3.exceptions import MaxRetryError
+from library.watcher import Watcher
 
 class Kubernetes:
     class HttpProxy:
@@ -122,32 +123,17 @@ class Kubernetes:
         self.is_exists_httpProxy = False
         self.check_enable_crd()
 
-    def list_namespaces(self):
-        CoreV1Api = client.CoreV1Api()
-        try:
-            response = CoreV1Api.list_namespace()
-        except ApiException as e:
-            print(e)
-            exit(1)
+        self.ingresses = Watcher(
+            "ingresses", client.NetworkingV1Api().list_ingress_for_all_namespaces)
+        if self.is_exists_httpProxy:
+            self.httpproxies = Watcher(
+                "httpproxies", client.CustomObjectsApi().list_cluster_custom_object,
+                "projectcontour.io", "v1", "httpproxies")
 
-        for item in response.items:
-            yield item.metadata.name
-
-        return None
-
-    def list_ingress_for_all_namespaces(self):
-        NetworkingV1Api = client.NetworkingV1Api()
-        for namespace in self.list_namespaces():
-            try:
-                response = NetworkingV1Api.list_namespaced_ingress(namespace)
-            except ApiException as e:
-                print(e)
-                exit(1)
-
-            for item in response.items:
-                yield item
-
-        return None
+        # Checks of not yet listed objects would be deleted
+        self.ingresses.wait_sync()
+        if self.is_exists_httpProxy:
+            self.httpproxies.wait_sync()
 
     def check_enable_crd(self):
         ApiextensionsV1Api = client.ApiextensionsV1Api()
@@ -174,30 +160,8 @@ class Kubernetes:
                 self.is_exists_httpProxy = True
                 print("Contour HTTPProxy: support enabled")
 
-    def list_httpproxy_for_all_namespaces(self):
-        if not self.is_exists_httpProxy:
-            return None
-
-        group = "projectcontour.io"
-        v = "v1"
-        plural = "httpproxies"
-
-        CustomObjectsApi = client.CustomObjectsApi()
-        for namespace in self.list_namespaces():
-            try:
-                response = CustomObjectsApi.list_namespaced_custom_object(
-                    group, v, namespace, plural)
-            except ApiException as e:
-                print(e)
-                exit(1)
-
-            for item in list(response.items())[1][1]:
-                yield item
-
-        return None
-
     def pingdom_ingresses(self, integrations_mapping=None):
-        for ingress in self.list_ingress_for_all_namespaces():
+        for ingress in self.ingresses.items():
             # Add only ingresses with pingdom operator annotations
             for annotation in ingress.metadata.annotations:
                 if annotation.startswith("pingdom-operator.io/"):
@@ -205,7 +169,7 @@ class Kubernetes:
                     break
 
         if self.is_exists_httpProxy:
-            for httpproxy in self.list_httpproxy_for_all_namespaces():
+            for httpproxy in self.httpproxies.items():
                 # Add only ingresses with pingdom operator annotations
                 for annotation in httpproxy["metadata"].get("annotations", []):
                     if annotation.startswith("pingdom-operator.io/"):
