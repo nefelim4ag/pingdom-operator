@@ -23,9 +23,9 @@ class Kubernetes:
             if httpproxy["spec"]["virtualhost"].get("tls"):
                 self.https = True
             self.hosts = [httpproxy["spec"]["virtualhost"]["fqdn"]]
-            self.integrationids = self.__integrations(integrations_mapping)
+            self.integrationids = self._integrations(integrations_mapping)
 
-        def __integrations(self, integrations_mapping=None):
+        def _integrations(self, integrations_mapping=None):
             annotation = 'pingdom-operator.io/integrations'
             value = self.annotations.get(annotation)
 
@@ -60,6 +60,36 @@ class Kubernetes:
                 'hosts': self.hosts,
                 'integrationids': self.integrationids
             }
+
+    class HttpRoute(HttpProxy):
+        def __init__(self, httproute, gateways, integrations_mapping=None):
+            self.name = httproute["metadata"]["name"]
+            self.namespace = httproute["metadata"]["namespace"]
+            self.annotations = httproute["metadata"]["annotations"]
+            self.hosts = httproute["spec"]["hostnames"]
+            self.https = self._is_https(httproute, gateways)
+            self.integrationids = self._integrations(integrations_mapping)
+
+        def _is_https(self, httproute, gateways):
+            protocols = []
+            for ref in httproute["spec"].get("parentRefs", []):
+                key = (ref.get("namespace", self.namespace), ref["name"])
+                for gateway in gateways:
+                    if key != (gateway["metadata"]["namespace"], gateway["metadata"]["name"]):
+                        continue
+                    for listener in gateway["spec"].get("listeners", []):
+                        if ref.get("sectionName", listener["name"]) != listener["name"]:
+                            continue
+                        if ref.get("port", listener["port"]) != listener["port"]:
+                            continue
+                        hostname = listener.get("hostname", self.hosts[0])
+                        if hostname != self.hosts[0] and not (
+                                hostname.startswith("*.") and self.hosts[0].endswith(hostname[1:])):
+                            continue
+                        protocols.append(listener["protocol"])
+
+            # No listeners found, assume https
+            return not protocols or any(p.lower().endswith("https") for p in protocols)
 
     class Ingress:
         name = None
@@ -121,6 +151,7 @@ class Kubernetes:
                 raise Exception("Could not configure kubernetes python client")
 
         self.is_exists_httpProxy = False
+        self.is_exists_httpRoute = False
         self.check_enable_crd()
 
         self.ingresses = Watcher(
@@ -129,11 +160,21 @@ class Kubernetes:
             self.httpproxies = Watcher(
                 "httpproxies", client.CustomObjectsApi().list_cluster_custom_object,
                 "projectcontour.io", "v1", "httpproxies")
+        if self.is_exists_httpRoute:
+            self.httproutes = Watcher(
+                "httproutes", client.CustomObjectsApi().list_cluster_custom_object,
+                "gateway.networking.k8s.io", "v1", "httproutes")
+            self.gateways = Watcher(
+                "gateways", client.CustomObjectsApi().list_cluster_custom_object,
+                "gateway.networking.k8s.io", "v1", "gateways")
 
         # Checks of not yet listed objects would be deleted
         self.ingresses.wait_sync()
         if self.is_exists_httpProxy:
             self.httpproxies.wait_sync()
+        if self.is_exists_httpRoute:
+            self.httproutes.wait_sync()
+            self.gateways.wait_sync()
 
     def check_enable_crd(self):
         ApiextensionsV1Api = client.ApiextensionsV1Api()
@@ -159,6 +200,10 @@ class Kubernetes:
             if "httpproxies.projectcontour.io" == item.metadata.name:
                 self.is_exists_httpProxy = True
                 print("Contour HTTPProxy: support enabled")
+            if "httproutes.gateway.networking.k8s.io" == item.metadata.name:
+                if any(v.name == "v1" and v.served for v in item.spec.versions):
+                    self.is_exists_httpRoute = True
+                    print("Gateway API HTTPRoute: support enabled")
 
     def pingdom_ingresses(self, integrations_mapping=None):
         for ingress in self.ingresses.items():
@@ -174,6 +219,17 @@ class Kubernetes:
                 for annotation in httpproxy["metadata"].get("annotations", []):
                     if annotation.startswith("pingdom-operator.io/"):
                         yield self.HttpProxy(httpproxy, integrations_mapping)
+                        break
+
+        if self.is_exists_httpRoute:
+            gateways = self.gateways.items()
+            for httproute in self.httproutes.items():
+                # Without hostnames there is nothing to check
+                if not httproute["spec"].get("hostnames"):
+                    continue
+                for annotation in httproute["metadata"].get("annotations", []):
+                    if annotation.startswith("pingdom-operator.io/"):
+                        yield self.HttpRoute(httproute, gateways, integrations_mapping)
                         break
 
         return None

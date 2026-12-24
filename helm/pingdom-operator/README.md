@@ -8,7 +8,7 @@ helm install pingdom-operator pingdom-operator/pingdom-operator
 
 # Description
 
-Deploy pingdom-operator controller which create/update/delete pingdom checks based on info from ingress objects
+Deploy pingdom-operator controller which create/update/delete pingdom checks based on info from Ingress, Contour HTTPProxy and Gateway API HTTPRoute objects
 
 # Examples
 pingdom-operator search ingresses by annotations, annootations are mapped to pingdom api fields [Pingdom API 3.1](https://docs.pingdom.com/api/#tag/Checks/paths/~1checks~1{checkid}/put):
@@ -47,3 +47,6 @@ spec:
         - artifactory.example.com
       secretName: artifactory-tls
 ```
+
+HTTPRoute uses the same annotations, `spec.hostnames` is required and only the first one is checked.
+https is taken from the matching listeners of the parent Gateway, it is assumed to be true if there are none.

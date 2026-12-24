@@ -30,9 +30,10 @@ rules:
       - list
       - watch
     apiGroups:
-      - ''
+      - 'gateway.networking.k8s.io'
     resources:
-      - namespaces
+      - httproutes
+      - gateways
   - verbs:
       - get
       - list
@@ -73,7 +74,7 @@ spec:
       serviceAccount: {{ .Release.Name }}
       containers:
         - name: {{ .Release.Name }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          image: "{{ .Values.image.repository }}:{{ tpl .Values.image.tag $ }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           env:
           {{- with .Values.env }}

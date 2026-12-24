@@ -3,5 +3,5 @@ name: pingdom-operator
 description: A Helm chart for Kubernetes
 type: application
 icon: https://raw.githubusercontent.com/nefelim4ag/pingdom-operator/main/icon.svg
-version: 0.0.20
-appVersion: 0.0.15
+version: 0.0.21
+appVersion: 0.0.16
