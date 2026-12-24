@@ -1,7 +1,10 @@
 #!/bin/python3
 
+import ssl
+
 from kubernetes import client, config
 from kubernetes.client.rest import ApiException
+from urllib3.exceptions import MaxRetryError
 
 class Kubernetes:
     class HttpProxy:
@@ -152,6 +155,18 @@ class Kubernetes:
             crd_list = ApiextensionsV1Api.list_custom_resource_definition()
         except ApiException as e:
             print(e)
+            exit(1)
+        except MaxRetryError as e:
+            # MaxRetryError -> urllib3 SSLError -> ssl.SSLCertVerificationError
+            cert_error = e.reason.args[0] if e.reason and e.reason.args else None
+            if not isinstance(cert_error, ssl.SSLCertVerificationError):
+                raise
+            print("Can't verify the API server certificate: {}".format(cert_error.verify_message))
+            # Python 3.13+ verifies certificates in the strict mode
+            # 85, 86: missing Authority/Subject Key Identifier
+            if cert_error.verify_code in [85, 86]:
+                print("Cluster CA was most likely issued without Subject Key Identifier "
+                      "(created by an old kubernetes version), CA rotation is required")
             exit(1)
 
         for item in crd_list.items:
