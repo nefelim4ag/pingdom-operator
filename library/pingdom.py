@@ -463,9 +463,12 @@ class Pingdom:
         payload = {
             'delcheckids': str(checkid)
         }
-        response = self.s.delete(url, json=payload)
         logging.info("Remove check: {} with id - {}".format(check["name"], checkid))
 
+        if self.dry_run:
+            return {'message': 'Deletion of check was successful!'}
+
+        response = self.s.delete(url, json=payload)
         response.raise_for_status()
         self.__parse_headers(response.headers)
 
